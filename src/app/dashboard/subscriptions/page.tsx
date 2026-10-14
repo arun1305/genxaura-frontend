@@ -1,16 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { getSubscriptionStats } from '@/lib/api';
+import { useCallback, useEffect, useState } from 'react';
+import { getSubscriptionStats, SubscriptionStats } from '@/lib/api';
+import { getErrorMessage } from '@/lib/errors';
+import { ErrorState, LoadingBlock } from '@/components/ui';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-
-interface SubscriptionStats {
-  totalPaid: number;
-  byTier: { free: number; gold: number; platinum: number };
-  newThisMonth: number;
-  churned: number;
-  estimatedMRR: number;
-}
 
 interface StatCardProps {
   label: string;
@@ -21,7 +15,11 @@ interface StatCardProps {
 function StatCard({ label, value, accent }: StatCardProps) {
   return (
     <div className="bg-surface border border-border rounded-xl p-5 flex flex-col gap-1">
-      <span className={`text-2xl font-bold ${accent ? 'text-primary' : 'text-text'}`}>
+      <span
+        className={`text-2xl font-bold ${
+          value === '—' ? 'text-muted' : accent ? 'text-primary' : 'text-text'
+        }`}
+      >
         {value}
       </span>
       <span className="text-sm text-muted">{label}</span>
@@ -31,48 +29,69 @@ function StatCard({ label, value, accent }: StatCardProps) {
 
 const PIE_COLORS = ['#6B7280', '#EAB308', '#9333EA'];
 
+const num = (n: unknown): number | null =>
+  typeof n === 'number' && Number.isFinite(n) ? n : null;
+const count = (n: unknown): string => {
+  const v = num(n);
+  return v === null ? '—' : v.toLocaleString();
+};
+
 export default function SubscriptionsPage() {
-  const [stats, setStats] = useState<SubscriptionStats | null>(null);
+  const [stats, setStats] = useState<Partial<SubscriptionStats> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    getSubscriptionStats()
-      .then((res) => {
-        setStats(res.data?.data ?? res.data);
-      })
-      .catch(() => {
-        setError('Failed to load subscription stats.');
-      })
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await getSubscriptionStats();
+      if (!res.data || typeof res.data !== 'object') {
+        throw new Error('Unexpected subscription stats response from server.');
+      }
+      setStats(res.data);
+    } catch (err) {
+      setError(getErrorMessage(err, 'Failed to load subscription stats.'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (loading) {
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (loading) return <LoadingBlock />;
+
+  if (error || !stats) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <div className="w-10 h-10 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-text">Subscriptions</h1>
+          <p className="text-muted text-sm mt-1">Revenue and subscriber overview</p>
+        </div>
+        <ErrorState message={error || 'No subscription data available.'} onRetry={load} />
       </div>
     );
   }
 
-  if (error) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <p className="text-red-400">{error}</p>
-      </div>
-    );
-  }
+  const s = stats;
 
-  const s = stats!;
-
-  const tier = s.byTier ?? { free: 0, gold: 0, platinum: 0 };
+  const tier = {
+    free: num(s.byTier?.free) ?? 0,
+    gold: num(s.byTier?.gold) ?? 0,
+    platinum: num(s.byTier?.platinum) ?? 0,
+  };
   const pieData = [
     { name: 'Free', value: tier.free },
     { name: 'Gold', value: tier.gold },
     { name: 'Platinum', value: tier.platinum },
   ];
+  const pieTotal = pieData.reduce((sum, e) => sum + e.value, 0);
 
-  const formatMRR = (n: number) => {
+  const formatMRR = (value: unknown) => {
+    const n = num(value);
+    if (n === null) return '—';
     if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
     if (n >= 1_000) return `$${(n / 1_000).toFixed(1)}K`;
     return `$${n.toFixed(2)}`;
@@ -87,11 +106,11 @@ export default function SubscriptionsPage() {
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-        <StatCard label="Total Paid Subscribers" value={s.totalPaid.toLocaleString()} />
-        <StatCard label="Gold Members" value={tier.gold.toLocaleString()} />
-        <StatCard label="Platinum Members" value={tier.platinum.toLocaleString()} />
-        <StatCard label="New This Month" value={s.newThisMonth.toLocaleString()} />
-        <StatCard label="Churned" value={s.churned.toLocaleString()} />
+        <StatCard label="Total Paid Subscribers" value={count(s.totalPaid)} />
+        <StatCard label="Gold Members" value={count(s.byTier?.gold)} />
+        <StatCard label="Platinum Members" value={count(s.byTier?.platinum)} />
+        <StatCard label="New This Month" value={count(s.newThisMonth)} />
+        <StatCard label="Churned" value={count(s.churned)} />
         <StatCard
           label="Estimated MRR"
           value={formatMRR(s.estimatedMRR)}
@@ -104,6 +123,9 @@ export default function SubscriptionsPage() {
         <h2 className="text-sm font-semibold text-muted uppercase tracking-widest mb-6">
           Tier Distribution
         </h2>
+        {pieTotal === 0 ? (
+          <p className="text-muted text-sm py-12 text-center">No subscriber data yet.</p>
+        ) : (
         <div className="flex flex-col md:flex-row items-center gap-8">
           <div className="w-full md:w-64 h-64">
             <ResponsiveContainer width="100%" height="100%">
@@ -128,7 +150,7 @@ export default function SubscriptionsPage() {
                     borderRadius: 8,
                     color: '#F0F0F5',
                   }}
-                  formatter={(value: number) => [value.toLocaleString(), 'Users']}
+                  formatter={(value: number) => [Number(value).toLocaleString(), 'Users']}
                 />
                 <Legend
                   formatter={(value) => (
@@ -142,8 +164,7 @@ export default function SubscriptionsPage() {
           {/* Legend detail */}
           <div className="flex-1 space-y-4">
             {pieData.map((entry, index) => {
-              const total = pieData.reduce((sum, e) => sum + e.value, 0);
-              const pct = total > 0 ? ((entry.value / total) * 100).toFixed(1) : '0.0';
+              const pct = pieTotal > 0 ? ((entry.value / pieTotal) * 100).toFixed(1) : '0.0';
               return (
                 <div key={entry.name} className="flex items-center gap-4">
                   <span
@@ -172,6 +193,7 @@ export default function SubscriptionsPage() {
             })}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

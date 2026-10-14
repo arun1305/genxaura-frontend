@@ -4,12 +4,15 @@ import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { getToken, clearToken } from '@/lib/auth';
+import { logoutAdmin, API_CONFIG_ERROR } from '@/lib/api';
+import { ConfigErrorBanner } from '@/components/ui';
 
 const navItems = [
   { label: 'Dashboard', icon: '📊', href: '/dashboard' },
   { label: 'Users', icon: '👥', href: '/dashboard/users' },
   { label: 'Reports', icon: '🚨', href: '/dashboard/reports' },
   { label: 'Photos', icon: '🖼️', href: '/dashboard/photos' },
+  { label: 'Verifications', icon: '🪪', href: '/dashboard/verifications' },
   { label: 'Subscriptions', icon: '💎', href: '/dashboard/subscriptions' },
   { label: 'Broadcasts', icon: '📣', href: '/dashboard/broadcasts' },
 ];
@@ -18,6 +21,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const [checked, setChecked] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     const token = getToken();
@@ -28,7 +32,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [router]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    // Best effort: tell the server first (needs the token), then clear locally.
+    await logoutAdmin();
     clearToken();
     router.replace('/login');
   };
@@ -50,9 +58,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       >
         {/* Logo */}
         <div className="px-6 py-6 border-b border-border">
-          <span className="text-2xl font-extrabold text-primary tracking-tight">
-            GenXAura
-          </span>
+          <span className="text-2xl font-extrabold text-primary tracking-tight">GenXAura</span>
           <p className="text-muted text-xs mt-0.5 tracking-widest uppercase">Admin</p>
         </div>
 
@@ -84,16 +90,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="px-3 py-4 border-t border-border">
           <button
             onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium text-muted hover:text-red-400 hover:bg-red-900/20 transition-colors duration-150"
+            disabled={loggingOut}
+            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium text-muted hover:text-red-400 hover:bg-red-900/20 transition-colors duration-150 disabled:opacity-60"
           >
             <span className="text-base">🚪</span>
-            Logout
+            {loggingOut ? 'Logging out...' : 'Logout'}
           </button>
         </div>
       </aside>
 
       {/* Main content */}
       <main className="flex-1 min-h-screen overflow-y-auto" style={{ marginLeft: 240 }}>
+        <ConfigErrorBanner message={API_CONFIG_ERROR} />
         <div className="p-8">{children}</div>
       </main>
     </div>
